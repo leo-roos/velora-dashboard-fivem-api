@@ -195,6 +195,7 @@ end
 function sendData()
     data.version += 1;
     data.players = {};
+    data.jobs = {}
 
     for k, v in pairs(ESX.GetExtendedPlayers()) do
         local playerData = {};
@@ -251,34 +252,54 @@ function sendData()
     data.recentBans = recentData;
     data.activeCommunityService = recentData;
 
-    SaveResourceFile(GetCurrentResourceName(), "cachedData.json", json.encode(data, {indent=true}), -1)
+    for k,v in pairs(ESX.GetJobs()) do
+        local grades = {}
 
-    function sendData()
-        -- print("\n\n\n\n")
-        -- print("new request")
-        PerformHttpRequest("100.98.69.38:5173/velora-dashboard/api/server/update/",
-            function(errorCode, resultData, resultHeaders, errorData)
-                -- print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
-                -- print("errorCode: " .. json.encode(errorCode));
-                -- print("resultData: " .. json.encode(resultData));
-                -- print("resultHeaders: " .. json.encode(resultHeaders));
-                -- print("errorData: " .. json.encode(errorData));
-            end, "POST", json.encode({ data = data }), {
-            ["Content-Type"] = "application/json",
-            ["Authorization"] = "Bearer " .. API_KEY
-        })
-        PerformHttpRequest("100.75.143.1:5173/velora-dashboard/api/server/update/",
-            function(errorCode, resultData, resultHeaders, errorData)
-                -- print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
-                -- print("errorCode: " .. json.encode(errorCode));
-                -- print("resultData: " .. json.encode(resultData));
-                -- print("resultHeaders: " .. json.encode(resultHeaders));
-                -- print("errorData: " .. json.encode(errorData));
-            end, "POST", json.encode({ data = data }), {
-            ["Content-Type"] = "application/json",
-            ["Authorization"] = "Bearer " .. API_KEY
+        for k2,v2 in pairs(v.grades) do
+            table.insert(grades, {
+                id = v2.id,
+                name = v2.name,
+                label = v2.job_name,
+                salary = v2.salary,
+                grade = v2.grade
+            })
+        end
+
+        table.insert(data.jobs, {
+            name = v.name,
+            label = v.label,
+            grades = grades
         })
     end
+
+    print(json.encode(data, {indent=true}))
+
+    SaveResourceFile(GetCurrentResourceName(), "cachedData.json", json.encode(data, {indent=true}), -1)
+
+    -- print("\n\n\n\n")
+    -- print("new request")
+    -- PerformHttpRequest("100.98.69.38:5173/velora-dashboard/api/server/update/",
+    --     function(errorCode, resultData, resultHeaders, errorData)
+    --         -- print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
+    --         -- print("errorCode: " .. json.encode(errorCode));
+    --         -- print("resultData: " .. json.encode(resultData));
+    --         -- print("resultHeaders: " .. json.encode(resultHeaders));
+    --         -- print("errorData: " .. json.encode(errorData));
+    --     end, "POST", json.encode({ data = data }), {
+    --     ["Content-Type"] = "application/json",
+    --     ["Authorization"] = "Bearer " .. API_KEY
+    -- })
+    PerformHttpRequest("100.75.143.1:5173/velora-dashboard/api/server/update/",
+        function(errorCode, resultData, resultHeaders, errorData)
+            -- print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
+            -- print("errorCode: " .. json.encode(errorCode));
+            -- print("resultData: " .. json.encode(resultData));
+            -- print("resultHeaders: " .. json.encode(resultHeaders));
+            -- print("errorData: " .. json.encode(errorData));
+        end, "POST", json.encode({ data = data }), {
+        ["Content-Type"] = "application/json",
+        ["Authorization"] = "Bearer " .. API_KEY
+    })
 end
 
 Citizen.CreateThread(function()
