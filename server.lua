@@ -133,28 +133,51 @@ SetHttpHandler(function(request, response)
                 return
             end
 
-            local xPlayer, successful, errorMessage;
+            local xPlayer, successful, errorMessage, errorData;
             if (payload.playerId) then
                 xPlayer = ESX.GetPlayerFromId(payload.playerId)
                 if (not xPlayer) then
+                    successful = false
                     errorMessage = "INVAID_PLAYER_ID"
                     goto continue
                 end
             end
 
-            if (payload.action == "modify-account") then
+            print("Action:", payload.action)
+            print("Player ID:", payload.playerId)
+            if payload.action == "modify-account" then
                 payload.value = tonumber(payload.value);
 
                 local okValues = {money = true, bank = true, black_money = true}
                 if (okValues[payload.type] and payload.value > 0) then
                     xPlayer.setAccountMoney(payload.type, payload.value)
                 end
-            end
 
-            print("Action:", payload.action)
-            print("Player ID:", payload.playerId)
-            print("Account type:", payload.type)
-            print("Value:", payload.value)
+                print("Account type:", payload.type)
+                print("Value:", payload.value)
+            elseif payload.action == "modify-job" then
+                xPlayer.setJob(payload.job, payload.grade)
+
+                print("Job name:", payload.job)
+                print("Job grade:", payload.grade)
+            elseif payload.action == "modify-inventory" then
+                print("Items changed:", json.encode(payload.changed))
+                for k,item in pairs(payload.changed) do
+                    local xPlayerItem = xPlayer.getInventoryItem(item.name);
+                    print(xPlayer.canCarryItem(item.name, tonumber(item.value)))
+                    if not xPlayer.canCarryItem(item.name, tonumber(item.value)) then
+                        successful = false
+                        errorMessage = "CANNOT_CARRY_INVENTORY_ITEM"
+                        errorData = {
+                            item = item.name
+                        }
+                        goto continue
+                    end
+                    if xPlayerItem.count ~= tonumber(item.value) then
+                        xPlayer.setInventoryItem(item.name, tonumber(item.value))
+                    end
+                end
+            end
 
             ::continue::
 
@@ -163,9 +186,13 @@ SetHttpHandler(function(request, response)
             })
 
             if not successful and errorMessage then
+                print(json.encode(errorData))
+                print("Error: ^1", errorMessage, "^7")
                 response.send(json.encode({
-                    error = errorMessage
+                    error = errorMessage,
+                    data = errorData,
                 }))
+                return;
             end
             response.send(json.encode({
                 ok = true,
@@ -180,8 +207,7 @@ SetHttpHandler(function(request, response)
     response.writeHead(404, {
         ["Content-Type"] = "text/plain; charset=utf-8"
     })
-
-    response.send("Not found")
+    response.send("Not found");
 end)
 
 local data;
@@ -224,6 +250,16 @@ function sendData()
             onDuty = job.onDuty,
             gradeLabel = job.grade_label,
         }
+
+        local inventory = {}
+        for k,v in pairs(v.getInventory()) do
+            table.insert(inventory, {
+                name = v.name,
+                label = v.label,
+                value = v.count,
+            })
+        end
+        playerData.inventory = inventory;
 
         local accounts = v.getAccounts();
         playerData.accounts = {};
@@ -272,24 +308,13 @@ function sendData()
         })
     end
 
-    print(json.encode(data, {indent=true}))
+    -- print(json.encode(data, {indent=true}))
 
     SaveResourceFile(GetCurrentResourceName(), "cachedData.json", json.encode(data, {indent=true}), -1)
 
     -- print("\n\n\n\n")
     -- print("new request")
-    -- PerformHttpRequest("100.98.69.38:5173/velora-dashboard/api/server/update/",
-    --     function(errorCode, resultData, resultHeaders, errorData)
-    --         -- print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
-    --         -- print("errorCode: " .. json.encode(errorCode));
-    --         -- print("resultData: " .. json.encode(resultData));
-    --         -- print("resultHeaders: " .. json.encode(resultHeaders));
-    --         -- print("errorData: " .. json.encode(errorData));
-    --     end, "POST", json.encode({ data = data }), {
-    --     ["Content-Type"] = "application/json",
-    --     ["Authorization"] = "Bearer " .. API_KEY
-    -- })
-    PerformHttpRequest("100.75.143.1:5173/velora-dashboard/api/server/update/",
+    PerformHttpRequest("100.98.69.38:5173/velora-dashboard/api/server/update/",
         function(errorCode, resultData, resultHeaders, errorData)
             -- print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
             -- print("errorCode: " .. json.encode(errorCode));
@@ -300,6 +325,17 @@ function sendData()
         ["Content-Type"] = "application/json",
         ["Authorization"] = "Bearer " .. API_KEY
     })
+    -- PerformHttpRequest("100.75.143.1:5173/velora-dashboard/api/server/update/",
+    --     function(errorCode, resultData, resultHeaders, errorData)
+    --         -- print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
+    --         -- print("errorCode: " .. json.encode(errorCode));
+    --         -- print("resultData: " .. json.encode(resultData));
+    --         -- print("resultHeaders: " .. json.encode(resultHeaders));
+    --         -- print("errorData: " .. json.encode(errorData));
+    --     end, "POST", json.encode({ data = data }), {
+    --     ["Content-Type"] = "application/json",
+    --     ["Authorization"] = "Bearer " .. API_KEY
+    -- })
 end
 
 Citizen.CreateThread(function()
