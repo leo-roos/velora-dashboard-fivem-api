@@ -177,6 +177,12 @@ SetHttpHandler(function(request, response)
                         xPlayer.setInventoryItem(item.name, tonumber(item.value))
                     end
                 end
+            elseif payload.action == "ban-player" then
+                print("Ban reason:", payload.reason);
+                print("Ban length (hours):", payload.time);
+                print("Additional info:", payload.additional_info);
+            else
+                print(json.encode(payload, {indent=true}))
             end
 
             ::continue::
