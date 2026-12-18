@@ -133,7 +133,10 @@ SetHttpHandler(function(request, response)
                 return
             end
 
-            local xPlayer, successful, errorMessage, errorData;
+            local xPlayer, successful;
+            local errorMessage, errorData;
+            local successMessage = "Request received";
+            local successData;
             if (payload.playerId) then
                 xPlayer = ESX.GetPlayerFromId(payload.playerId)
                 if (not xPlayer) then
@@ -181,6 +184,40 @@ SetHttpHandler(function(request, response)
                 print("Ban reason:", payload.reason);
                 print("Ban length (hours):", payload.time);
                 print("Additional info:", payload.additional_info);
+
+                successMessage = "Player banned";
+                successData = {
+                    code = "PLAYER_BANNED",
+                }
+            elseif payload.action == "kick-player" then
+                print("Kick reason:", payload.reason);
+                print("Additional info:", payload.additional_info);
+
+                successMessage = "Player kicked";
+                successData = {
+                    code = "PLAYER_KICKED",
+                }
+            elseif payload.action == "heal-player" then
+                local ped = GetPlayerPed(payload.playerId);
+                if ped ~= 0 and DoesEntityExist(ped) then
+                    local health = GetEntityHealth(ped);
+                    local maxHealth = GetEntityMaxHealth(ped);
+                    if (health < maxHealth) then
+                        TriggerClientEvent("velora:heal-player", payload.playerId)
+                    end
+
+                    successMessage = "Player healed";
+                    successData = {
+                        code = "PLAYER_HEALED",
+                    }
+                else
+
+                end
+            elseif payload.action == "armour-player" then
+                successMessage = "Player given armour";
+                successData = {
+                    code = "PLAYER_GIVEN_ARMOUR",
+                }
             else
                 print(json.encode(payload, {indent=true}))
             end
@@ -202,7 +239,8 @@ SetHttpHandler(function(request, response)
             end
             response.send(json.encode({
                 ok = true,
-                message = "Request received"
+                message = successMessage,
+                data = successData,
             }))
 
             sendData()
