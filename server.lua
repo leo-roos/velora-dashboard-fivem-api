@@ -1,105 +1,177 @@
--- local data = {
---     version = 2,
---     serverSlots = 64,
+function table.contains(t, element)
+    for _, value in pairs(t) do
+        if value == element then
+            return true
+        end
+    end
+    return false
+end
 
---     players = {
---         -- {
---         --     name = "Leo",
---         --     id = 1,
---         --     staff = true,
---         --     character = {
---         --         firstName = "Leo",
---         --         lastName = "Andersson",
---         --     },
---         -- },
---     },
+function getPlayerByIdentifier(identifier)
+    local result = MySQL.single.await([[
+        SELECT 
+            p.player_id,
+            p.license,
+            JSON_OBJECTAGG(i.type, i.identifier) AS identifiers
+        FROM velora_dashboard_players p
+        INNER JOIN velora_dashboard_player_identifiers search_i 
+            ON p.player_id = search_i.player_id
+        LEFT JOIN velora_dashboard_player_identifiers i 
+            ON p.player_id = i.player_id
+        WHERE search_i.identifier = ?
+        GROUP BY p.player_id, p.license
+    ]], {identifier});
 
---     recentKicks = {
---         {
---             name = "Leo",
---             id = 1,
---             staff = true,
---         },
---     },
+    return result;
+end
 
---     recentBans = {
---         {
---             name = "Leo",
---             id = 1,
---             staff = true,
---         },
---     },
+function getPlayerByPlayerId(playerId)
+    local result = MySQL.single.await([[
+        SELECT 
+            p.player_id,
+            p.license,
+            JSON_OBJECTAGG(i.type, i.identifier) AS identifiers
+        FROM velora_dashboard_players p
+        INNER JOIN velora_dashboard_player_identifiers search_i 
+            ON p.player_id = search_i.player_id
+        LEFT JOIN velora_dashboard_player_identifiers i 
+            ON p.player_id = i.player_id
+        WHERE search_i.player_id = ?
+        GROUP BY p.player_id, p.license
+    ]], {playerId});
 
---     recentDisconnections = {
---         {
---             name = "Leo",
---             id = 1,
---             staff = true,
---         },
---     },
+    return result;
+end
 
---     activeCommunityService = {
---         {
---             name = "Leo",
---             id = 1,
---             staff = true,
---         },
---     },
+function saveIdentifiers(playerId)
+    local num = GetNumPlayerIdentifiers(playerId);
+    local ids = {};
+    local license;
+    for i = 0, num - 1 do
+        local id = GetPlayerIdentifier(playerId, i);
+        local type = string.match(id, "^([^:]+):");
+        if type then
+            if type ~= "ip" then
+                table.insert(ids, {
+                    type = type,
+                    value = id,
+                })
+                if type == "license" then
+                    license = id;
+                end
+            end
+        end
+    end
 
---     recentStaffActions = {
---         {
---             name = "Leo",
---             id = 1,
---             staff = true,
---         },
---     },
--- }
+    if not license then return end
 
--- SetHttpHandler(function(request, response)
---     print(("Incoming request: %s %s"):format(
---         request.method,
---         request.path
---     ))
+    local playerName = GetPlayerName(playerId)
+    print(playerName)
+    print(playerId)
 
---     if request.method == "GET" and request.path == "/ping" then
---         response.writeHead(200, {
---             ["Content-Type"] = "text/plain; charset=utf-8"
---         })
+    local playerId = MySQL.insert.await([[
+        INSERT into `velora_dashboard_players` (license)
+        VALUES (?)
+        ON DUPLICATE KEY UPDATE player_id = LAST_INSERT_ID(player_id), name = ?
+    ]], {license, playerName})
 
---         response.send("pong")
---         return;
---     end
+    if not playerId or #ids == 0 then return end
 
---     if (request?.headers?.Authorization or "") ~= ("Bearer " .. API_KEY) then
---         response.writeHead(401, {
---             ["Content-Type"] = "application/json; charset=utf-8"
---         })
+    local queries = {};
+    for k,v in pairs(ids) do
+        table.insert(queries, {
+            playerId,
+            v.type,
+            v.value,
+        })
+    end
 
---         response.send(json.encode({
---             error = "INVALID_API_KEY",
---             message = "You have given an invalid API Key. If you are not the server owner please contact them."
---         }))
---         return;
---     end
+    MySQL.prepare.await([[
+        INSERT INTO `velora_dashboard_player_identifiers` (player_id, type, identifier)
+        VALUES (?, ?, ?)
+        ON DUPLICATE KEY UPDATE identifier = VALUES(identifier)
+    ]], queries)
+end
 
---     if request.method == "GET" and string.find(request.path, "/api/data") then
---         response.writeHead(200, {
---             ["Content-Type"] = "application/json; charset=utf-8"
---         })
-
---         local version = string.match(request.path, "version=(%d+)")
---         if version ~= data.version then
---             response.send(json.encode(data))
---         end
---         return;
---     end
-
---     response.writeHead(404, {
---         ["Content-Type"] = "text/plain; charset=utf-8"
---     })
-
---     response.send("Not found")
+-- Citizen.CreateThread(function()
+--     saveIdentifiers(1);
+--     local identifiers = getPlayerByIdentifier("license:fa27892cd1853dea4d7164f629aa530909d12ba7")
+--     print(identifiers);
+--     print(json.encode(identifiers));
 -- end)
+
+AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
+    local player = source
+    local license = GetPlayerIdentifierByType(player, "license")
+    deferrals.defer()
+
+    Wait(0) -- mandatory wait!
+
+    if not license then
+        deferrals.done("Could not find your license.")
+    end
+
+    print(license)
+    deferrals.update(string.format("Hello %s. Your license is being checked.", name))
+    
+    Wait(0) -- mandatory wait!
+
+    saveIdentifiers(player);
+    local playerId = getPlayerByIdentifier(license);
+    
+    local row = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `player_id` = ? LIMIT 1', {
+        playerId?.player_id
+    })
+    if row then
+        local staff = {
+            name = "staff"
+        }
+        if row.staff then
+            staff = getPlayerByPlayerId(row.staff);
+            print(json.encode(staff))
+        end
+
+        local bannedTill = row.banned_till / 1000
+        local ban_expires_date = os.date("!%Y-%m-%d %H:%M:%S", bannedTill);
+
+        local diff = bannedTill - os.time()
+        
+        if diff <= 0 then
+            return "0 seconds"
+        end
+
+        local units = {
+            { name = "year",   seconds = 31536000 },
+            { name = "month",  seconds = 2592000 },
+            { name = "day",    seconds = 86400 },
+            { name = "hour",   seconds = 3600 },
+            { name = "minute", seconds = 60 },
+            { name = "second", seconds = 1 }
+        }
+
+        local timeLeftLabel;
+        for _, unit in ipairs(units) do
+            local value = math.floor(diff / unit.seconds)
+            if value >= 1 then
+                timeLeftLabel = value .. " " .. unit.name .. (value > 1 and "s" or "")
+                break;
+            end
+        end
+        
+
+        deferrals.done(string.format([[
+        
+
+        You are banned from this server.
+        Banned by: %s
+        Ban reason: %s
+        Ban expires: %s (expires in %s)
+
+        ]], staff.name, row.ban_reason, ban_expires_date, timeLeftLabel))
+    else
+        deferrals.done();
+    end
+end)
 
 SetHttpHandler(function(request, response)
     print(("Incoming request: %s %s"):format(
@@ -114,7 +186,7 @@ SetHttpHandler(function(request, response)
 
         response.send(json.encode({
             error = "INVALID_API_KEY",
-            message = "You have given an invalid API Key. If you are not the server owner please contact them."
+            message = "Invalid API key."
         }))
         return;
     end
@@ -185,6 +257,23 @@ SetHttpHandler(function(request, response)
                 print("Ban length (hours):", payload.time);
                 print("Additional info:", payload.additional_info);
 
+                local playerLicense = GetPlayerIdentifierByType(payload.playerId, "license");
+                local playerId = getPlayerByIdentifier(playerLicense);
+                if not playerId and not playerId?.player_id then
+                    successful = false
+                    errorMessage = "INVAID_PLAYER_ID"
+                    goto continue
+                end
+
+                local timeNow = os.time();
+                local timestamp = os.time() + payload.time * 60 * 60;
+                if (timestamp < timeNow) then return end
+                local date = os.date("!%Y-%m-%d %H:%M:%S", timestamp);
+
+                local id = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
+                    playerId.player_id, staffId?.player_id or playerId.player_id, date, payload.reason, payload.additional_info
+                })
+
                 successMessage = "Player banned";
                 successData = {
                     code = "PLAYER_BANNED",
@@ -204,12 +293,17 @@ SetHttpHandler(function(request, response)
                     local maxHealth = GetEntityMaxHealth(ped);
                     if (health < maxHealth) then
                         TriggerClientEvent("velora:heal-player", payload.playerId)
-                    end
 
-                    successMessage = "Player healed";
-                    successData = {
-                        code = "PLAYER_HEALED",
-                    }
+                        successMessage = "Player healed";
+                        successData = {
+                            code = "PLAYER_HEALED",
+                        }
+                    else
+                        successMessage = "Player already healed";
+                        successData = {
+                            code = "PLAYER_ALREADY_HEALED",
+                        }
+                    end
                 else
 
                 end
@@ -271,7 +365,6 @@ function sendData()
         local playerData = {};
         playerData.name = GetPlayerName(v.playerId)
         playerData.id = v.playerId
-        -- playerData.staff = true
         playerData.character = {
             firstName = v.get("firstName"),
             lastName = v.get("lastName"),
