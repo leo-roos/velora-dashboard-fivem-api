@@ -12,6 +12,7 @@ function getPlayerByIdentifier(identifier)
         SELECT 
             p.player_id,
             p.license,
+            p.name,
             JSON_OBJECTAGG(i.type, i.identifier) AS identifiers
         FROM velora_dashboard_players p
         INNER JOIN velora_dashboard_player_identifiers search_i 
@@ -30,6 +31,7 @@ function getPlayerByPlayerId(playerId)
         SELECT 
             p.player_id,
             p.license,
+            p.name,
             JSON_OBJECTAGG(i.type, i.identifier) AS identifiers
         FROM velora_dashboard_players p
         INNER JOIN velora_dashboard_player_identifiers search_i 
@@ -66,8 +68,6 @@ function saveIdentifiers(playerId)
     if not license then return end
 
     local playerName = GetPlayerName(playerId)
-    print(playerName)
-    print(playerId)
 
     local playerId = MySQL.insert.await([[
         INSERT into `velora_dashboard_players` (license)
@@ -100,6 +100,45 @@ end
 --     print(json.encode(identifiers));
 -- end)
 
+function getBannedMessage(banData, staff)
+    local bannedTill = banData.banned_till / 1000
+    local ban_expires_date = os.date("%Y-%m-%d %H:%M:%S", bannedTill);
+
+    local diff = bannedTill - os.time()
+    
+    if diff <= 0 then
+        return "0"
+    end
+
+    local units = {
+        { name = "year",   seconds = 31536000 },
+        { name = "month",  seconds = 2592000 },
+        { name = "day",    seconds = 86400 },
+        { name = "hour",   seconds = 3600 },
+        { name = "minute", seconds = 60 },
+        { name = "second", seconds = 1 }
+    }
+
+    local timeLeftLabel;
+    for _, unit in ipairs(units) do
+        local value = math.floor(diff / unit.seconds)
+        if value >= 1 then
+            timeLeftLabel = value .. " " .. unit.name .. (value > 1 and "s" or "")
+            break;
+        end
+    end
+
+    return string.format([[
+    
+
+    You are banned from this server.
+    Banned by: %s
+    Ban reason: %s
+    Ban expires: %s (expires in %s)
+
+    ]], staff.name, banData.ban_reason, ban_expires_date, timeLeftLabel);
+end
+
 AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     local player = source
     local license = GetPlayerIdentifierByType(player, "license")
@@ -119,7 +158,7 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     saveIdentifiers(player);
     local playerId = getPlayerByIdentifier(license);
     
-    local row = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `player_id` = ? LIMIT 1', {
+    local row = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `player_id` = ? AND `banned_till` > UTC_TIMESTAMP() LIMIT 1', {
         playerId?.player_id
     })
     if row then
@@ -128,46 +167,9 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
         }
         if row.staff then
             staff = getPlayerByPlayerId(row.staff);
-            print(json.encode(staff))
         end
-
-        local bannedTill = row.banned_till / 1000
-        local ban_expires_date = os.date("!%Y-%m-%d %H:%M:%S", bannedTill);
-
-        local diff = bannedTill - os.time()
-        
-        if diff <= 0 then
-            return "0 seconds"
-        end
-
-        local units = {
-            { name = "year",   seconds = 31536000 },
-            { name = "month",  seconds = 2592000 },
-            { name = "day",    seconds = 86400 },
-            { name = "hour",   seconds = 3600 },
-            { name = "minute", seconds = 60 },
-            { name = "second", seconds = 1 }
-        }
-
-        local timeLeftLabel;
-        for _, unit in ipairs(units) do
-            local value = math.floor(diff / unit.seconds)
-            if value >= 1 then
-                timeLeftLabel = value .. " " .. unit.name .. (value > 1 and "s" or "")
-                break;
-            end
-        end
-        
-
-        deferrals.done(string.format([[
-        
-
-        You are banned from this server.
-        Banned by: %s
-        Ban reason: %s
-        Ban expires: %s (expires in %s)
-
-        ]], staff.name, row.ban_reason, ban_expires_date, timeLeftLabel))
+    
+        deferrals.done(getBannedMessage(row, staff))
     else
         deferrals.done();
     end
@@ -268,11 +270,23 @@ SetHttpHandler(function(request, response)
                 local timeNow = os.time();
                 local timestamp = os.time() + payload.time * 60 * 60;
                 if (timestamp < timeNow) then return end
-                local date = os.date("!%Y-%m-%d %H:%M:%S", timestamp);
+                local date = os.date("%Y-%m-%d %H:%M:%S", timestamp);
 
-                local id = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
+                local banId = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
                     playerId.player_id, staffId?.player_id or playerId.player_id, date, payload.reason, payload.additional_info
                 })
+
+                local row = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `id` = ? LIMIT 1', {
+                    banId
+                })
+                local staff = {
+                    name = "staff"
+                }
+                if row.staff then
+                    staff = getPlayerByPlayerId(row.staff);
+                end
+
+                DropPlayer(payload.playerId, "You have been banned.")
 
                 successMessage = "Player banned";
                 successData = {
