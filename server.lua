@@ -334,6 +334,8 @@ SetHttpHandler(function(request, response)
                 successData = {
                     code = "PLAYER_BANNED",
                 }
+
+                refreshBans();
             elseif payload.action == "kick-player" then
                 print("Kick reason:", payload.reason);
                 print("Additional info:", payload.additional_info);
@@ -372,8 +374,14 @@ SetHttpHandler(function(request, response)
                 print(json.encode(payload, {indent=true}))
             end
 
-            actionId = MySQL.insert.await('INSERT INTO `velora_dashboard_logs` (`target_id`, `staff_id`, `type`) VALUES (?, ?, ?)', {
-                payload.target_id, payload.staff_id, payload.action
+            actionId = MySQL.insert.await([[
+                INSERT INTO `velora_dashboard_logs`
+                    (`target_id`, `staff_id`, `type`)
+                VALUES (?, ?, ?)
+            ]], {
+                payload.target_id,
+                payload.staff_id,
+                payload.action
             })
 
             ::continue::
@@ -408,48 +416,111 @@ SetHttpHandler(function(request, response)
     response.send("Not found");
 end)
 
-local data;
-local cachedData;
-local content = LoadResourceFile(GetCurrentResourceName(), "cachedData.json");
-local decoded = json.decode(content);
-if decoded ~= nil then
-    data = decoded;
+local data = {};
+local cachedData = nil;
+
+local content = LoadResourceFile(GetCurrentResourceName(), "cachedData.json")
+if content then
+    local decoded = json.decode(content)
+    if decoded ~= nil then
+        data = decoded
+        -- Deep copy the initial state into cachedData
+        cachedData = json.decode(content) 
+    end
 end
 
+local function deep_compare(t1, t2)
+    if t1 == t2 then return true end
+    if type(t1) ~= "table" or type(t2) ~= "table" then return false end
 
-local bans = {};
-local banRows = MySQL.query.await([[
-    SELECT
-        bans.*,
-        player.name AS player_name,
-        staff.name AS staff_name
-    FROM `velora_dashboard_bans` AS bans
-    LEFT JOIN `velora_dashboard_players` AS player
-        ON player.player_id = bans.player_id
-    LEFT JOIN `velora_dashboard_players` AS staff
-        ON staff.player_id = bans.staff_id
-    WHERE bans.banned_till > UTC_TIMESTAMP()
-]])
-for k,v in pairs(banRows) do
-    print(k,json.encode(v))
-    table.insert(bans, v)
+    for k, v1 in pairs(t1) do
+        local v2 = t2[k]
+        if v2 == nil or not deep_compare(v1, v2) then
+            return false
+        end
+    end
+
+    for k in pairs(t2) do
+        if t1[k] == nil then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function find_diff(t1, t2, path)
+    path = path or "root"
+    if t1 == t2 then return nil end
+    if type(t1) ~= "table" or type(t2) ~= "table" then
+        return string.format("%s | current: %s (%s) ~= cached: %s (%s)", path, tostring(t1), type(t1), tostring(t2), type(t2))
+    end
+    for k, v1 in pairs(t1) do
+        local diff = find_diff(v1, t2[k], path .. "." .. tostring(k))
+        if diff then return diff end
+    end
+    for k, v2 in pairs(t2) do
+        if t1[k] == nil then
+            return string.format("%s.%s | missing in current (cached was %s)", path, tostring(k), tostring(v2))
+        end
+    end
+    return nil
+end
+
+local function deep_clone(orig)
+    if type(orig) ~= "table" then return orig end
+    local copy = {}
+    for k, v in pairs(orig) do
+        copy[deep_clone(k)] = deep_clone(v)
+    end
+    return copy
+end
+
+local bans = {}
+function refreshBans()
+    local newBans = {}
+    local banRows = MySQL.query.await([[
+        SELECT
+            bans.*,
+            player.name AS player_name,
+            staff.name AS staff_name
+        FROM `velora_dashboard_bans` AS bans
+        LEFT JOIN `velora_dashboard_players` AS player
+            ON player.player_id = bans.player_id
+        LEFT JOIN `velora_dashboard_players` AS staff
+            ON staff.player_id = bans.staff_id
+        WHERE bans.banned_till > UTC_TIMESTAMP()
+        ORDER BY bans.action_id ASC
+    ]])
+
+    if banRows then
+        for _, v in ipairs(banRows) do
+            table.insert(newBans, v)
+        end
+    end
+
+    bans = newBans
 end
 
 local cachedPlayerData = {};
 
 function sendData()
-    data.version += 1;
-    data.players = {};
-    data.jobs = {}
+    local currentData = {
+        players = {},
+        jobs = {},
+        logs = {}
+    }
 
     for k, v in pairs(ESX.GetExtendedPlayers()) do
-        local playerData = {};
-        playerData.name = GetPlayerName(v.playerId)
-        playerData.id = v.playerId
-        playerData.character = {
-            firstName = v.get("firstName"),
-            lastName = v.get("lastName"),
+        local playerData = {
+            name = GetPlayerName(v.playerId),
+            id = v.playerId,
+            character = {
+                firstName = v.get("firstName"),
+                lastName = v.get("lastName"),
+            }
         }
+
         if not cachedPlayerData[v.license] then
             local player = getPlayerByIdentifier(v.license);
             player.identifiers = json.decode(player.identifiers);
@@ -497,26 +568,44 @@ function sendData()
             playerData.accounts[account.name] = accountData;
         end
 
-        table.insert(data.players, playerData);
+        table.insert(currentData.players, playerData)
     end
 
-    local recentData = {};
-    for k,v in pairs(data.players) do
+    local recentData = {}
+    for _, p in pairs(currentData.players) do
         table.insert(recentData, {
-            name = v.name,
-            id = v.id
+            name = p.name,
+            id = p.id
         })
     end
-    data.recentKicks = recentData;
-    data.recentStaffActions = recentData;
-    data.recentDisconnections = recentData;
-    data.recentBans = bans;
-    data.activeCommunityService = recentData;
+    currentData.recentKicks = recentData
+    currentData.recentStaffActions = recentData
+    currentData.recentDisconnections = recentData
+    currentData.recentBans = bans
+    currentData.activeCommunityService = recentData
+
+    local response = MySQL.query.await('SELECT * FROM `velora_dashboard_logs`')
+    for _, v in pairs(response) do
+        local logData
+        if v.type == "ban-player" then
+            logData = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
+                v.action_id
+            })
+        end
+
+        if not logData then
+            logData = v;
+        end
+
+        logData.type = v.type
+        table.insert(currentData.logs, logData)
+    end
+    -- print(json.encode(data.logs))
 
     for k,v in pairs(ESX.GetJobs()) do
         local grades = {}
 
-        for k2,v2 in pairs(v.grades) do
+        for _,v2 in pairs(v.grades) do
             table.insert(grades, {
                 id = v2.id,
                 name = v2.name,
@@ -526,16 +615,47 @@ function sendData()
             })
         end
 
-        table.insert(data.jobs, {
+        table.insert(currentData.jobs, {
             name = v.name,
             label = v.label,
             grades = grades
         })
     end
 
-    -- print(json.encode(data, {indent=true}))
+    table.sort(currentData.players, function(a, b) return (a.id or 0) < (b.id or 0) end)
+    table.sort(recentData, function(a, b) return (a.id or 0) < (b.id or 0) end)
 
-    SaveResourceFile(GetCurrentResourceName(), "cachedData.json", json.encode(data, {indent=true}), -1)
+    for _, p in ipairs(currentData.players) do
+        table.sort(p.inventory, function(a, b) return (a.name or "") < (b.name or "") end)
+    end
+
+    table.sort(currentData.jobs, function(a, b) return (a.name or "") < (b.name or "") end)
+    for _, job in ipairs(currentData.jobs) do
+        table.sort(job.grades, function(a, b) return (a.grade or 0) < (b.grade or 0) end)
+    end
+
+    local normalizedCurrent = json.decode(json.encode(currentData))
+
+    if cachedData ~= nil then
+        local prevVersion = cachedData.version
+        cachedData.version = nil
+        
+        local diff = find_diff(normalizedCurrent, cachedData)
+        cachedData.version = prevVersion
+
+        if diff == nil then
+            return -- 100% identical, do nothing!
+        else
+            print("Data changed at: ^7" .. diff)
+        end
+    end
+
+    currentData.version = (data.version or 0) + 1
+    data = currentData
+    cachedData = deep_clone(currentData)
+
+    local encodedData = json.encode(data, { indent = true })
+    SaveResourceFile(GetCurrentResourceName(), "cachedData.json", encodedData, -1)
 
     -- print("\n\n\n\n")
     -- print("new request")
@@ -564,6 +684,7 @@ function sendData()
 end
 
 Citizen.CreateThread(function()
+    refreshBans();
     while true do
         Citizen.Wait(1000)
         sendData();
