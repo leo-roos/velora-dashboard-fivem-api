@@ -193,7 +193,54 @@ SetHttpHandler(function(request, response)
         return;
     end
 
-    if request.method == "POST" and string.find(request.path, "/api/action") then
+    if request.method == "POST" and request.path == "/api/get-player" then
+        request.setDataHandler(function(body)
+            local success, payload = pcall(json.decode, body or "")
+
+            if not success or type(payload) ~= "table" then
+                response.writeHead(400, {
+                    ["Content-Type"] = "application/json; charset=utf-8"
+                })
+                response.send(json.encode({
+                    error = "INVALID_JSON"
+                }))
+                return
+            end
+            
+            local successMessage, successData;
+            local row;
+            if not payload?.discord_id then
+                successMessage = "Invalid discord id provided";
+                goto continue;
+            end
+
+            row = MySQL.single.await('SELECT * FROM `velora_dashboard_player_identifiers` WHERE `type` = ? AND `identifier` = ? LIMIT 1', {
+                "discord", "discord:"..payload.discord_id;
+            })
+
+            if not row then
+                successMessage = "Discord account not linked to FiveM server";
+                goto continue;
+            end
+
+            successData = {
+                player_id = row.player_id
+            }
+
+            ::continue::
+
+            response.writeHead(200, {
+                ["Content-Type"] = "application/json; charset=utf-8"
+            })
+
+            response.send(json.encode({
+                ok = true,
+                message = successMessage,
+                data = successData,
+            }))
+        end)
+        return;
+    elseif request.method == "POST" and string.find(request.path, "/api/action") then
         request.setDataHandler(function(body)
             local success, payload = pcall(json.decode, body or "")
 
@@ -211,6 +258,7 @@ SetHttpHandler(function(request, response)
             local errorMessage, errorData;
             local successMessage = "Request received";
             local successData;
+            local actionId;
             if (payload.playerId) then
                 xPlayer = ESX.GetPlayerFromId(payload.playerId)
                 if (not xPlayer) then
@@ -272,19 +320,13 @@ SetHttpHandler(function(request, response)
                 if (timestamp < timeNow) then return end
                 local date = os.date("%Y-%m-%d %H:%M:%S", timestamp);
 
-                local banId = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
+                local banId = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff_id`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
                     playerId.player_id, staffId?.player_id or playerId.player_id, date, payload.reason, payload.additional_info
                 })
 
                 local row = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `id` = ? LIMIT 1', {
                     banId
                 })
-                local staff = {
-                    name = "staff"
-                }
-                if row.staff then
-                    staff = getPlayerByPlayerId(row.staff);
-                end
 
                 DropPlayer(payload.playerId, "You have been banned.")
 
@@ -330,6 +372,10 @@ SetHttpHandler(function(request, response)
                 print(json.encode(payload, {indent=true}))
             end
 
+            actionId = MySQL.insert.await('INSERT INTO `velora_dashboard_logs` (`target_id`, `staff_id`, `type`) VALUES (?, ?, ?)', {
+                payload.target_id, payload.staff_id, payload.action
+            })
+
             ::continue::
 
             response.writeHead(200, {
@@ -370,6 +416,27 @@ if decoded ~= nil then
     data = decoded;
 end
 
+
+local bans = {};
+local banRows = MySQL.query.await([[
+    SELECT
+        bans.*,
+        player.name AS player_name,
+        staff.name AS staff_name
+    FROM `velora_dashboard_bans` AS bans
+    LEFT JOIN `velora_dashboard_players` AS player
+        ON player.player_id = bans.player_id
+    LEFT JOIN `velora_dashboard_players` AS staff
+        ON staff.player_id = bans.staff_id
+    WHERE bans.banned_till > UTC_TIMESTAMP()
+]])
+for k,v in pairs(banRows) do
+    print(k,json.encode(v))
+    table.insert(bans, v)
+end
+
+local cachedPlayerData = {};
+
 function sendData()
     data.version += 1;
     data.players = {};
@@ -383,12 +450,19 @@ function sendData()
             firstName = v.get("firstName"),
             lastName = v.get("lastName"),
         }
+        if not cachedPlayerData[v.license] then
+            local player = getPlayerByIdentifier(v.license);
+            player.identifiers = json.decode(player.identifiers);
+            cachedPlayerData[v.license] = player;
+        end
+        playerData.identifiers = cachedPlayerData[v.license].identifiers;
+        playerData.player_id = cachedPlayerData[v.license].player_id;
 
         local ped = GetPlayerPed(v.playerId);
         local health = GetEntityHealth(ped);
         local maxHealth = GetEntityMaxHealth(ped);
         playerData.health = health;
-        playerData.maxHealth = maxHealth;
+        playerData.max_health = maxHealth;
 
         local job = v.getJob();
         playerData.job = {
@@ -436,7 +510,7 @@ function sendData()
     data.recentKicks = recentData;
     data.recentStaffActions = recentData;
     data.recentDisconnections = recentData;
-    data.recentBans = recentData;
+    data.recentBans = bans;
     data.activeCommunityService = recentData;
 
     for k,v in pairs(ESX.GetJobs()) do
