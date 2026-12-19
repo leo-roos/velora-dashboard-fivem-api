@@ -508,7 +508,8 @@ function sendData()
     local currentData = {
         players = {},
         jobs = {},
-        logs = {}
+        logs = {},
+        serverSlots = GetConvarInt('sv_maxclients', 10),
     }
 
     for k, v in pairs(ESX.GetExtendedPlayers()) do
