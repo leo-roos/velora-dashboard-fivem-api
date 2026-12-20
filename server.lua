@@ -92,10 +92,10 @@ end
 -- end)
 
 function getBannedMessage(banData, staff)
-    local bannedTill = banData.banned_till / 1000
-    local ban_expires_date = os.date("%Y-%m-%d %H:%M:%S", bannedTill);
-
+    local bannedTill = tonumber(banData.banned_till_unix)
     local diff = bannedTill - os.time()
+
+    local ban_expires_date = os.date("%Y-%m-%d %H:%M:%S", bannedTill)
     
     if diff <= 0 then
         return "0"
@@ -149,9 +149,17 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     saveIdentifiers(player);
     local playerId = getPlayerByIdentifier(license);
     
-    local row = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `player_id` = ? AND `banned_till` > UTC_TIMESTAMP() LIMIT 1', {
+    local row = MySQL.single.await([[
+        SELECT *,
+            UNIX_TIMESTAMP(banned_till) AS banned_till_unix
+        FROM velora_dashboard_bans
+        WHERE player_id = ?
+        AND banned_till > UTC_TIMESTAMP()
+        LIMIT 1
+    ]], {
         playerId?.player_id
     })
+    
     if row then
         local staff = {
             name = "staff"
@@ -159,10 +167,17 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
         if row.staff then
             staff = getPlayerByPlayerId(row.staff);
         end
+
+        local banMessage = getBannedMessage(row, staff);
+
+        if banMessage == "0" then
+            deferrals.done("");
+            return;
+        end
     
-        deferrals.done(getBannedMessage(row, staff))
+        deferrals.done(banMessage)
     else
-        deferrals.done();
+        deferrals.done("");
     end
 end)
 
@@ -347,7 +362,7 @@ SetHttpHandler(function(request, response)
                 local timeNow = os.time();
                 local timestamp = os.time() + payload.time * 60 * 60;
                 if (timestamp < timeNow) then return end
-                local date = os.date("%Y-%m-%d %H:%M:%S", timestamp);
+                local date = os.date("!%Y-%m-%d %H:%M:%S", timestamp);
 
                 banId = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff_id`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
                     playerId.player_id, staffId?.player_id or playerId.player_id, date, payload.reason, payload.additional_info
