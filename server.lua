@@ -1,12 +1,3 @@
-function table.contains(t, element)
-    for _, value in pairs(t) do
-        if value == element then
-            return true
-        end
-    end
-    return false
-end
-
 function getPlayerByIdentifier(identifier)
     local result = MySQL.single.await([[
         SELECT 
@@ -259,12 +250,24 @@ SetHttpHandler(function(request, response)
             local successMessage = "Request received";
             local successData;
             local actionId;
+            local targetData;
+            local logData, shouldLogAction;
+            local banId;
             if (payload.playerId) then
                 xPlayer = ESX.GetPlayerFromId(payload.playerId)
                 if (not xPlayer) then
                     successful = false
                     errorMessage = "INVAID_PLAYER_ID"
                     goto continue
+                end
+
+                targetData = getPlayerByIdentifier(GetPlayerIdentifierByType(payload.playerId, "discord"));
+
+                print(json.encode(targetData))
+
+                if not targetData then
+                    errorMessage = "TARGET_NOT_LINKED_DISCORD";
+                    goto continue;
                 end
             end
 
@@ -275,21 +278,41 @@ SetHttpHandler(function(request, response)
 
                 local okValues = {money = true, bank = true, black_money = true}
                 if (okValues[payload.type] and payload.value >= 0) then
+                    local oldAccount = xPlayer.getAccount(payload.type);
                     xPlayer.setAccountMoney(payload.type, payload.value)
+
+                    shouldLogAction = true;
+                    logData = {
+                        accountName = payload.type,
+                        oldValue = oldAccount.money,
+                        newValue = payload.value,
+                    };
                 end
 
                 print("Account type:", payload.type)
                 print("Value:", payload.value)
             elseif payload.action == "modify-job" then
+                local oldJob = xPlayer.getJob();
                 xPlayer.setJob(payload.job, payload.grade)
+
+                shouldLogAction = true;
+                logData = {
+                    oldJobName = oldJob.name,
+                    oldJobGrade = oldJob.grade,
+                    newJobName = payload.job,
+                    newJobGrade = payload.grade,
+                };
 
                 print("Job name:", payload.job)
                 print("Job grade:", payload.grade)
             elseif payload.action == "modify-inventory" then
                 print("Items changed:", json.encode(payload.changed))
+                shouldLogAction = true;
+                logData = {
+                    itemsModified = {}
+                };
                 for k,item in pairs(payload.changed) do
                     local xPlayerItem = xPlayer.getInventoryItem(item.name);
-                    print(xPlayer.canCarryItem(item.name, tonumber(item.value)))
                     if not xPlayer.canCarryItem(item.name, tonumber(item.value)) then
                         successful = false
                         errorMessage = "CANNOT_CARRY_INVENTORY_ITEM"
@@ -300,6 +323,12 @@ SetHttpHandler(function(request, response)
                     end
                     if xPlayerItem.count ~= tonumber(item.value) then
                         xPlayer.setInventoryItem(item.name, tonumber(item.value))
+
+                        table.insert(logData.itemsModified, {
+                            itemName = item.name,
+                            oldAmount = xPlayerItem.count,
+                            newAmount = item.value
+                        })
                     end
                 end
             elseif payload.action == "ban-player" then
@@ -320,15 +349,13 @@ SetHttpHandler(function(request, response)
                 if (timestamp < timeNow) then return end
                 local date = os.date("%Y-%m-%d %H:%M:%S", timestamp);
 
-                local banId = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff_id`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
+                banId = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff_id`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
                     playerId.player_id, staffId?.player_id or playerId.player_id, date, payload.reason, payload.additional_info
                 })
 
-                local row = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `id` = ? LIMIT 1', {
-                    banId
-                })
-
                 DropPlayer(payload.playerId, "You have been banned.")
+
+                shouldLogAction = true;
 
                 successMessage = "Player banned";
                 successData = {
@@ -339,6 +366,16 @@ SetHttpHandler(function(request, response)
             elseif payload.action == "kick-player" then
                 print("Kick reason:", payload.reason);
                 print("Additional info:", payload.additional_info);
+
+                if (payload.additional_info == "") then
+                    payload.additional_info = nil;
+                end
+
+                shouldLogAction = true;
+                logData = {
+                    kickReason = payload.reason,
+                    additionalInfo = payload.additional_info,
+                };
 
                 successMessage = "Player kicked";
                 successData = {
@@ -356,33 +393,68 @@ SetHttpHandler(function(request, response)
                         successData = {
                             code = "PLAYER_HEALED",
                         }
+
+                        shouldLogAction = true;
+                        logData = {
+                            oldHealthPercent = health/maxHealth, -- percentage (0-100)
+                            newHealthPercent = 100
+                        }
                     else
                         successMessage = "Player already healed";
                         successData = {
                             code = "PLAYER_ALREADY_HEALED",
                         }
                     end
-                else
-
                 end
             elseif payload.action == "armour-player" then
-                successMessage = "Player given armour";
-                successData = {
-                    code = "PLAYER_GIVEN_ARMOUR",
-                }
+                local ped = GetPlayerPed(payload.playerId);
+                if ped ~= 0 and DoesEntityExist(ped) then
+                    local armour = GetPedArmour(ped);
+                    local maxArmour = GetPlayerMaxArmour(payload.playerId);
+                    if (armour < maxArmour) then
+                        SetPedArmour(ped, maxArmour);
+
+                        successMessage = "Player given armour";
+                        successData = {
+                            code = "PLAYER_GIVEN_ARMOUR",
+                        }
+
+                        shouldLogAction = true;
+                        logData = {
+                            oldArmourPercent = armour/maxArmour, -- percentage (0-100)
+                            newArmourPercent = 100
+                        }
+                    else
+                        successMessage = "Player already given armour";
+                        successData = {
+                            code = "PLAYER_ALREADY_GIVEN_ARMOUR",
+                        }
+                    end
+                end
             else
                 print(json.encode(payload, {indent=true}))
             end
 
-            actionId = MySQL.insert.await([[
-                INSERT INTO `velora_dashboard_logs`
-                    (`target_id`, `staff_id`, `type`)
-                VALUES (?, ?, ?)
-            ]], {
-                payload.target_id,
-                payload.staff_id,
-                payload.action
-            })
+            print(json.encode(logData))
+            if shouldLogAction then
+                actionId = MySQL.insert.await([[
+                    INSERT INTO `velora_dashboard_logs`
+                        (`target_id`, `staff_id`, `type`, `data`)
+                    VALUES (?, ?, ?, ?)
+                ]], {
+                    targetData?.player_id,
+                    payload.staff_id,
+                    payload.action,
+                    logData and json.encode(logData) or nil
+                })
+
+                if banId then
+                    local response = MySQL.rawExecute.await('UPDATE velora_dashboard_bans SET action_id = ? WHERE id = ?', {
+                        actionId, banId
+                    })
+                    print(json.encode(response))
+                end
+            end
 
             ::continue::
 
@@ -427,53 +499,6 @@ if content then
         -- Deep copy the initial state into cachedData
         cachedData = json.decode(content) 
     end
-end
-
-local function deep_compare(t1, t2)
-    if t1 == t2 then return true end
-    if type(t1) ~= "table" or type(t2) ~= "table" then return false end
-
-    for k, v1 in pairs(t1) do
-        local v2 = t2[k]
-        if v2 == nil or not deep_compare(v1, v2) then
-            return false
-        end
-    end
-
-    for k in pairs(t2) do
-        if t1[k] == nil then
-            return false
-        end
-    end
-
-    return true
-end
-
-local function find_diff(t1, t2, path)
-    path = path or "root"
-    if t1 == t2 then return nil end
-    if type(t1) ~= "table" or type(t2) ~= "table" then
-        return string.format("%s | current: %s (%s) ~= cached: %s (%s)", path, tostring(t1), type(t1), tostring(t2), type(t2))
-    end
-    for k, v1 in pairs(t1) do
-        local diff = find_diff(v1, t2[k], path .. "." .. tostring(k))
-        if diff then return diff end
-    end
-    for k, v2 in pairs(t2) do
-        if t1[k] == nil then
-            return string.format("%s.%s | missing in current (cached was %s)", path, tostring(k), tostring(v2))
-        end
-    end
-    return nil
-end
-
-local function deep_clone(orig)
-    if type(orig) ~= "table" then return orig end
-    local copy = {}
-    for k, v in pairs(orig) do
-        copy[deep_clone(k)] = deep_clone(v)
-    end
-    return copy
 end
 
 local bans = {}
@@ -585,23 +610,43 @@ function sendData()
     currentData.recentBans = bans
     currentData.activeCommunityService = recentData
 
-    local response = MySQL.query.await('SELECT * FROM `velora_dashboard_logs`')
+    local response = MySQL.query.await([[
+        SELECT 
+            log.*,
+            UNIX_TIMESTAMP(log.action_date) as action_date,
+            target.name AS target_name,
+            staff.name AS staff_name
+        FROM `velora_dashboard_logs` AS log
+        LEFT JOIN `velora_dashboard_players` AS target
+            ON log.target_id = target.player_id
+        LEFT JOIN `velora_dashboard_players` AS staff
+            ON log.staff_id = staff.player_id
+    ]])
+
     for _, v in pairs(response) do
-        local logData
+        local logData = v;
         if v.type == "ban-player" then
-            logData = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
+            local banData = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
                 v.action_id
             })
+            logData.actionData = banData;
+            -- remove unneeded variables.
+            logData.actionData.action_id = nil;
+            logData.actionData.target_id = nil;
+            logData.actionData.staff_id = nil;
         end
 
         if not logData then
             logData = v;
         end
 
+        if logData.data then
+            logData.data = json.decode(logData.data);
+        end
+
         logData.type = v.type
         table.insert(currentData.logs, logData)
     end
-    -- print(json.encode(data.logs))
 
     for k,v in pairs(ESX.GetJobs()) do
         local grades = {}
