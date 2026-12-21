@@ -159,7 +159,8 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     ]], {
         playerId?.player_id
     })
-    
+    print(json.encode(row, {indent=true}))
+
     if row then
         local staff = {
             name = "staff"
@@ -169,6 +170,7 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
         end
 
         local banMessage = getBannedMessage(row, staff);
+        print(banMessage)
 
         if banMessage == "0" then
             deferrals.done("");
@@ -446,11 +448,74 @@ SetHttpHandler(function(request, response)
                         }
                     end
                 end
+            elseif payload.action == "change-ban-data" then
+                if not payload.actionId then
+                    successful = false
+                    errorMessage = "INVALID_ACTION_ID"
+                    goto continue;
+                end
+                
+                local invalid = false;
+                local date;
+                if payload.newReason then
+                    if type(payload.newReason) ~= "string" or #payload.newReason == 0 or #payload.newReason > 255 then
+                        invalid = "INVALID_BAN_REASON";
+                    end
+                elseif payload.newDate then
+                    local timeNow = os.time();
+                    local timestamp = payload.newDate;
+                    if (timestamp < timeNow) then return end
+                    date = os.date("!%Y-%m-%d %H:%M:%S", timestamp);
+                else
+                    successful = false
+                    errorMessage = "INVALID_DATA"
+                    goto continue;
+                end
+
+                if invalid then
+                    successful = false;
+                    errorMessage = invalid;
+                    goto continue;
+                end
+
+                local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
+                    payload.actionId
+                })
+
+                if not banData then
+                    successful = false
+                    errorMessage = "INVALID_ACTION_ID"
+                    goto continue;
+                end
+
+                local response = MySQL.rawExecute.await('UPDATE velora_dashboard_bans SET ban_reason = ?, banned_till = ? WHERE action_id = ?', {
+                    payload.newReason or banData.ban_reason, date or banData.banned_till, payload.actionId
+                })
+
+                if response?.changedRows == 1 then
+                    shouldLogAction = true;
+                    logData = {
+                        oldBanReason = banData.ban_reason,
+                        newBanReason = payload.newReason,
+                        banId = banData.id
+                    }
+
+                    successMessage = "Successfully changed ban reason";
+                    successData = {
+                        code = "CHANGED_BAN_REASON",
+                    }
+                else
+                    successful = false
+                    errorMessage = "INVALID_ACTION_ID"
+                    goto continue;
+                end
+                print(json.encode(response))
             else
                 print(json.encode(payload, {indent=true}))
             end
 
-            print(json.encode(logData))
+            print(json.encode(payload, {indent=true}))
+            -- print(json.encode(logData))
             if shouldLogAction then
                 actionId = MySQL.insert.await([[
                     INSERT INTO `velora_dashboard_logs`
@@ -641,7 +706,7 @@ function sendData()
     for _, v in pairs(response) do
         local logData = v;
         if v.type == "ban-player" then
-            local banData = MySQL.single.await('SELECT * FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
+            local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
                 v.action_id
             })
             logData.actionData = banData;
