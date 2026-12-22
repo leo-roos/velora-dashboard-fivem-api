@@ -706,14 +706,10 @@ function sendData()
     for _, v in pairs(response) do
         local logData = v;
         if v.type == "ban-player" then
-            local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
+            local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info, active FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
                 v.action_id
             })
             logData.actionData = banData;
-            -- remove unneeded variables.
-            logData.actionData.action_id = nil;
-            logData.actionData.target_id = nil;
-            logData.actionData.staff_id = nil;
         end
 
         if not logData then
