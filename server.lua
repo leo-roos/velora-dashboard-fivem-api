@@ -596,7 +596,6 @@ function refreshBans()
             ON player.player_id = bans.player_id
         LEFT JOIN `velora_dashboard_players` AS staff
             ON staff.player_id = bans.staff_id
-        WHERE bans.banned_till > UTC_TIMESTAMP()
         ORDER BY bans.action_id ASC
     ]])
 
@@ -689,7 +688,7 @@ function sendData()
     currentData.recentKicks = recentData
     currentData.recentStaffActions = recentData
     currentData.recentDisconnections = recentData
-    currentData.recentBans = bans
+    currentData.bans = bans
     currentData.activeCommunityService = recentData
 
     local response = MySQL.query.await([[
