@@ -92,7 +92,7 @@ end
 -- end)
 
 function getBannedMessage(banData, staff)
-    local bannedTill = tonumber(banData.banned_till_unix)
+    local bannedTill = tonumber(banData.banned_till)
     local diff = bannedTill - os.time()
 
     local ban_expires_date = os.date("%Y-%m-%d %H:%M:%S", bannedTill)
@@ -125,9 +125,7 @@ function getBannedMessage(banData, staff)
     You are banned from this server.
     Banned by: %s
     Ban reason: %s
-    Ban expires: %s (expires in %s)
-
-    ]], staff.name, banData.ban_reason, ban_expires_date, timeLeftLabel);
+    Ban expires: %s (expires in %s)]], staff.name, banData.ban_reason, ban_expires_date, timeLeftLabel);
 end
 
 AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
@@ -141,7 +139,6 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
         deferrals.done("Could not find your license.")
     end
 
-    print(license)
     deferrals.update(string.format("Hello %s. Your license is being checked.", name))
     
     Wait(0) -- mandatory wait!
@@ -150,16 +147,14 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     local playerId = getPlayerByIdentifier(license);
     
     local row = MySQL.single.await([[
-        SELECT *,
-            UNIX_TIMESTAMP(banned_till) AS banned_till_unix
+        SELECT *
         FROM velora_dashboard_bans
         WHERE player_id = ?
-        AND banned_till > UTC_TIMESTAMP()
+        AND banned_till > ?
         LIMIT 1
     ]], {
-        playerId?.player_id
+        playerId?.player_id, os.time()
     })
-    print(json.encode(row, {indent=true}))
 
     if row then
         local staff = {
@@ -170,16 +165,15 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
         end
 
         local banMessage = getBannedMessage(row, staff);
-        print(banMessage)
 
         if banMessage == "0" then
-            deferrals.done("");
+            deferrals.done();
             return;
         end
     
         deferrals.done(banMessage)
     else
-        deferrals.done("");
+        deferrals.done();
     end
 end)
 
@@ -364,10 +358,9 @@ SetHttpHandler(function(request, response)
                 local timeNow = os.time();
                 local timestamp = os.time() + payload.time * 60 * 60;
                 if (timestamp < timeNow) then return end
-                local date = os.date("!%Y-%m-%d %H:%M:%S", timestamp);
 
                 banId = MySQL.insert.await('INSERT INTO `velora_dashboard_bans` (`player_id`, `staff_id`, `banned_till`, `ban_reason`, `additional_info`) VALUES (?, ?, ?, ?, ?)', {
-                    playerId.player_id, staffId?.player_id or playerId.player_id, date, payload.reason, payload.additional_info
+                    playerId.player_id, staffId?.player_id or playerId.player_id, timestamp, payload.reason, payload.additional_info
                 })
 
                 DropPlayer(payload.playerId, "You have been banned.")
@@ -456,16 +449,16 @@ SetHttpHandler(function(request, response)
                 end
                 
                 local invalid = false;
-                local date;
                 if payload.newReason then
                     if type(payload.newReason) ~= "string" or #payload.newReason == 0 or #payload.newReason > 255 then
                         invalid = "INVALID_BAN_REASON";
                     end
                 elseif payload.newDate then
-                    local timeNow = os.time();
-                    local timestamp = payload.newDate;
-                    if (timestamp < timeNow) then return end
-                    date = os.date("!%Y-%m-%d %H:%M:%S", timestamp);
+                    if (payload.newDate < os.time()) then 
+                        successful = false
+                        errorMessage = "INVALID_TIME"
+                        goto continue;
+                    end
                 else
                     successful = false
                     errorMessage = "INVALID_DATA"
@@ -489,16 +482,24 @@ SetHttpHandler(function(request, response)
                 end
 
                 local response = MySQL.rawExecute.await('UPDATE velora_dashboard_bans SET ban_reason = ?, banned_till = ? WHERE action_id = ?', {
-                    payload.newReason or banData.ban_reason, date or banData.banned_till, payload.actionId
+                    payload.newReason or banData.ban_reason, payload.newDate or banData.banned_till, payload.actionId
                 })
 
                 if response?.changedRows == 1 then
                     shouldLogAction = true;
                     logData = {
-                        oldBanReason = banData.ban_reason,
-                        newBanReason = payload.newReason,
                         banId = banData.id
                     }
+
+                    if payload.newReason then
+                        logData.oldBanReason = banData.ban_reason;
+                        logData.newBanReason = payload.newReason;
+                    end
+
+                    if payload.newDate then
+                        logData.oldBanDate = banData.banned_till;
+                        logData.newBanDate = payload.newDate;
+                    end
 
                     successMessage = "Successfully changed ban reason";
                     successData = {
@@ -519,11 +520,12 @@ SetHttpHandler(function(request, response)
             if shouldLogAction then
                 actionId = MySQL.insert.await([[
                     INSERT INTO `velora_dashboard_logs`
-                        (`target_id`, `staff_id`, `type`, `data`)
-                    VALUES (?, ?, ?, ?)
+                        (`target_id`, `staff_id`, `action_date`, `type`, `data`)
+                    VALUES (?, ?, ?, ?, ?)
                 ]], {
                     targetData?.player_id,
                     payload.staff_id,
+                    os.time(),
                     payload.action,
                     logData and json.encode(logData) or nil
                 })
@@ -693,7 +695,6 @@ function sendData()
     local response = MySQL.query.await([[
         SELECT 
             log.*,
-            UNIX_TIMESTAMP(log.action_date) as action_date,
             target.name AS target_name,
             staff.name AS staff_name
         FROM `velora_dashboard_logs` AS log
