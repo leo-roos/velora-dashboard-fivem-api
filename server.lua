@@ -618,6 +618,10 @@ function refreshBans()
 end
 
 local cachedPlayerData = {};
+local serverAccounts = ESX.GetConfig("Accounts");
+for k,v in pairs(serverAccounts) do
+    v.round = nil
+end
 
 function sendData()
     local currentData = {
@@ -625,6 +629,7 @@ function sendData()
         jobs = {},
         logs = {},
         serverSlots = GetConvarInt('sv_maxclients', 10),
+        accounts = serverAccounts;
     }
 
     for k, v in pairs(ESX.GetExtendedPlayers()) do
@@ -676,12 +681,7 @@ function sendData()
         local accounts = v.getAccounts();
         playerData.accounts = {};
         for k,account in pairs(accounts) do
-            local accountData = {
-                label = account.label,
-                name = account.name,
-                value = account.money,
-            }
-            playerData.accounts[account.name] = accountData;
+            playerData.accounts[account.name] = account.money;
         end
 
         table.insert(currentData.players, playerData)
@@ -740,12 +740,17 @@ function sendData()
             table.insert(grades, {
                 id = v2.id,
                 name = v2.name,
-                label = v2.job_name,
+                label = v2.label,
                 salary = v2.salary,
                 grade = v2.grade
             })
         end
 
+        -- currentData.jobs[v.name] = {
+        --     name = v.name,
+        --     label = v.label,
+        --     grades = grades
+        -- }
         table.insert(currentData.jobs, {
             name = v.name,
             label = v.label,
