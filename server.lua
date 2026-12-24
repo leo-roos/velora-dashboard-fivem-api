@@ -658,14 +658,8 @@ function sendData()
 
         local job = v.getJob();
         playerData.job = {
-            gradeName = job.grade_name,
-            label = job.label,
-            gradeSalary = v.grade_salary,
-            grade = job.grade,
-            type = job.type,
             name = job.name,
-            onDuty = job.onDuty,
-            gradeLabel = job.grade_label,
+            grade = job.grade,
         }
 
         local inventory = {}
@@ -737,25 +731,21 @@ function sendData()
         local grades = {}
 
         for _,v2 in pairs(v.grades) do
-            table.insert(grades, {
-                id = v2.id,
+            grades[tostring(v2.grade)] = {
                 name = v2.name,
                 label = v2.label,
                 salary = v2.salary,
                 grade = v2.grade
-            })
+            }
         end
 
-        -- currentData.jobs[v.name] = {
-        --     name = v.name,
-        --     label = v.label,
-        --     grades = grades
-        -- }
-        table.insert(currentData.jobs, {
+        currentData.jobs[v.name] = {
             name = v.name,
             label = v.label,
+            type = v.type or nil,
             grades = grades
-        })
+        }
+
     end
 
     table.sort(currentData.players, function(a, b) return (a.id or 0) < (b.id or 0) end)
