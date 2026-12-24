@@ -151,6 +151,7 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
         FROM velora_dashboard_bans
         WHERE player_id = ?
         AND banned_till > ?
+        AND active = 1
         LIMIT 1
     ]], {
         playerId?.player_id, os.time()
@@ -455,14 +456,15 @@ SetHttpHandler(function(request, response)
                     end
                 elseif payload.newDate then
                     if (payload.newDate < os.time()) then 
-                        successful = false
-                        errorMessage = "INVALID_TIME"
-                        goto continue;
+                        invalid = "INVALID_TIME"
+                    end
+                elseif payload.active then
+                    local number = tonumber(payload.active);
+                    if number ~= 0 and number ~= 1 then
+                        invalid = "INVALID_DATA"
                     end
                 else
-                    successful = false
-                    errorMessage = "INVALID_DATA"
-                    goto continue;
+                    invalid = "INVALID_DATA"
                 end
 
                 if invalid then
@@ -471,7 +473,7 @@ SetHttpHandler(function(request, response)
                     goto continue;
                 end
 
-                local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
+                local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info, active FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
                     payload.actionId
                 })
 
@@ -481,8 +483,8 @@ SetHttpHandler(function(request, response)
                     goto continue;
                 end
 
-                local response = MySQL.rawExecute.await('UPDATE velora_dashboard_bans SET ban_reason = ?, banned_till = ? WHERE action_id = ?', {
-                    payload.newReason or banData.ban_reason, payload.newDate or banData.banned_till, payload.actionId
+                local response = MySQL.rawExecute.await('UPDATE velora_dashboard_bans SET ban_reason = ?, banned_till = ?, active = ? WHERE action_id = ?', {
+                    payload.newReason or banData.ban_reason, payload.newDate or banData.banned_till, payload.active or banData.active, payload.actionId
                 })
 
                 if response?.changedRows == 1 then
@@ -501,9 +503,14 @@ SetHttpHandler(function(request, response)
                         logData.newBanDate = payload.newDate;
                     end
 
-                    successMessage = "Successfully changed ban reason";
+                    if payload.active then
+                        logData.oldBanActive = banData.active;
+                        logData.newBanActive = payload.active;
+                    end
+
+                    successMessage = "Successfully changed ban data";
                     successData = {
-                        code = "CHANGED_BAN_REASON",
+                        code = "CHANGED_BAN_DATA",
                     }
                 else
                     successful = false
@@ -706,14 +713,10 @@ function sendData()
     for _, v in pairs(response) do
         local logData = v;
         if v.type == "ban-player" then
-            local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
+            local banData = MySQL.single.await('SELECT id, banned_till, ban_reason, additional_info, active FROM `velora_dashboard_bans` WHERE `action_id` = ? LIMIT 1', {
                 v.action_id
             })
             logData.actionData = banData;
-            -- remove unneeded variables.
-            logData.actionData.action_id = nil;
-            logData.actionData.target_id = nil;
-            logData.actionData.staff_id = nil;
         end
 
         if not logData then
