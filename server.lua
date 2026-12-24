@@ -512,6 +512,8 @@ SetHttpHandler(function(request, response)
                     successData = {
                         code = "CHANGED_BAN_DATA",
                     }
+
+                    refreshBans();
                 else
                     successful = false
                     errorMessage = "INVALID_ACTION_ID"
