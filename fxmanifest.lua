@@ -2,6 +2,13 @@ fx_version 'cerulean'
 lua54 'yes'
 game 'gta5'
 
-server_script "@es_extended/imports.lua"
-server_script "config.lua"
-server_script "server.lua"
+shared_script "functions.lua"
+
+server_scripts {
+    "@oxmysql/lib/MySQL.lua",
+    "@es_extended/imports.lua",
+    "config.lua",
+    "server.lua"
+}
+
+client_script "client.lua"
