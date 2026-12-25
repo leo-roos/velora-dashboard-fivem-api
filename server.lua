@@ -338,8 +338,8 @@ SetHttpHandler(function(request, response)
 
                         table.insert(logData.itemsModified, {
                             itemName = item.name,
-                            oldAmount = xPlayerItem.count,
-                            newAmount = item.value
+                            oldAmount = tonumber(xPlayerItem.count),
+                            newAmount = tonumber(item.value)
                         })
                     end
                 end
