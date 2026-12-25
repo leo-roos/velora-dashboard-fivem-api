@@ -323,17 +323,15 @@ SetHttpHandler(function(request, response)
                 logData = {
                     itemsModified = {}
                 };
+
+                successMessage = "Player inventory modified";
+                successData = {
+                    code = "PLAYER_INVENTORY_MODIFIED",
+                }
+
                 for k,item in pairs(payload.changed) do
                     local xPlayerItem = xPlayer.getInventoryItem(item.name);
-                    if not xPlayer.canCarryItem(item.name, tonumber(item.value)) then
-                        successful = false
-                        errorMessage = "CANNOT_CARRY_INVENTORY_ITEM"
-                        errorData = {
-                            item = item.name
-                        }
-                        goto continue
-                    end
-                    if xPlayerItem.count ~= tonumber(item.value) then
+                    if xPlayer.canCarryItem(item.name, tonumber(item.value)) and xPlayerItem.count ~= tonumber(item.value) then
                         xPlayer.setInventoryItem(item.name, tonumber(item.value))
 
                         table.insert(logData.itemsModified, {
@@ -629,7 +627,8 @@ function sendData()
         jobs = {},
         logs = {},
         serverSlots = GetConvarInt('sv_maxclients', 10),
-        accounts = serverAccounts;
+        accounts = serverAccounts,
+        items = {},
     }
 
     for k, v in pairs(ESX.GetExtendedPlayers()) do
@@ -658,23 +657,15 @@ function sendData()
 
         local job = v.getJob();
         playerData.job = {
-            gradeName = job.grade_name,
-            label = job.label,
-            gradeSalary = v.grade_salary,
-            grade = job.grade,
-            type = job.type,
             name = job.name,
-            onDuty = job.onDuty,
-            gradeLabel = job.grade_label,
+            grade = job.grade,
         }
 
         local inventory = {}
         for k,v in pairs(v.getInventory()) do
-            table.insert(inventory, {
-                name = v.name,
-                label = v.label,
-                value = v.count,
-            })
+            if v.count > 0 then
+                inventory[v.name] = v.count
+            end
         end
         playerData.inventory = inventory;
 
@@ -737,32 +728,34 @@ function sendData()
         local grades = {}
 
         for _,v2 in pairs(v.grades) do
-            table.insert(grades, {
-                id = v2.id,
+            grades[tostring(v2.grade)] = {
                 name = v2.name,
                 label = v2.label,
                 salary = v2.salary,
                 grade = v2.grade
-            })
+            }
         end
 
-        -- currentData.jobs[v.name] = {
-        --     name = v.name,
-        --     label = v.label,
-        --     grades = grades
-        -- }
-        table.insert(currentData.jobs, {
+        currentData.jobs[v.name] = {
             name = v.name,
             label = v.label,
+            type = v.type or nil,
             grades = grades
-        })
+        }
+    end
+
+    for k,v in pairs(ESX.GetItems()) do
+        currentData.items[k] = {
+            name = k,
+            label = v.label
+        }
     end
 
     table.sort(currentData.players, function(a, b) return (a.id or 0) < (b.id or 0) end)
     table.sort(recentData, function(a, b) return (a.id or 0) < (b.id or 0) end)
 
     for _, p in ipairs(currentData.players) do
-        table.sort(p.inventory, function(a, b) return (a.name or "") < (b.name or "") end)
+        table.sort(p.inventory, function(a, b) return a < b end)
     end
 
     table.sort(currentData.jobs, function(a, b) return (a.name or "") < (b.name or "") end)
