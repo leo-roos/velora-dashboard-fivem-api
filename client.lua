@@ -6,5 +6,9 @@ RegisterNetEvent("velora:heal-player", function()
     if health < maxHealth then
         SetEntityHealth(ped, maxHealth)
     end
-    print(maxHealth)
+end)
+
+RegisterNetEvent("velora:kill-player", function()
+    local ped = PlayerPedId();
+    SetEntityHealth(ped, 0)
 end)

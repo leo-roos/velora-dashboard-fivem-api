@@ -265,6 +265,7 @@ SetHttpHandler(function(request, response)
             local targetData;
             local logData, shouldLogAction;
             local banId;
+            local ped, health, maxHealth, armour, maxArmour;
             if (payload.playerId) then
                 xPlayer = ESX.GetPlayerFromId(payload.playerId)
                 if (not xPlayer) then
@@ -285,6 +286,19 @@ SetHttpHandler(function(request, response)
 
             print("Action:", payload.action)
             print("Player ID:", payload.playerId)
+
+            if payload.action == "heal-player" or payload.action == "armour-player" or payload.action == "revive-player" or payload.action == "kill-player" then
+                ped = GetPlayerPed(payload.playerId);
+                if ped ~= 0 and DoesEntityExist(ped) then
+                    health = GetEntityHealth(ped);
+                    maxHealth = GetEntityMaxHealth(ped);
+                    armour = GetPedArmour(ped);
+                    maxArmour = GetPlayerMaxArmour(payload.playerId);
+                else
+                    ped = nil;
+                end
+            end
+
             if payload.action == "modify-account" then
                 payload.value = tonumber(payload.value);
 
@@ -400,55 +414,90 @@ SetHttpHandler(function(request, response)
                 successData = {
                     code = "PLAYER_KICKED",
                 }
-            elseif payload.action == "heal-player" then
-                local ped = GetPlayerPed(payload.playerId);
-                if ped ~= 0 and DoesEntityExist(ped) then
-                    local health = GetEntityHealth(ped);
-                    local maxHealth = GetEntityMaxHealth(ped);
-                    if (health < maxHealth) then
-                        TriggerClientEvent("velora:heal-player", payload.playerId)
+            elseif payload.action == "kill-player" and ped then
+                print(health)
+                if (health ~= 0) then
+                    TriggerClientEvent("velora:kill-player", payload.playerId)
 
-                        successMessage = "Player healed";
-                        successData = {
-                            code = "PLAYER_HEALED",
-                        }
+                    successMessage = "Player killed";
+                    successData = {
+                        code = "PLAYER_KILLED",
+                    }
 
-                        shouldLogAction = true;
-                        logData = {
-                            oldHealthPercent = health/maxHealth, -- percentage (0-100)
-                            newHealthPercent = 100
-                        }
-                    else
-                        successMessage = "Player already healed";
-                        successData = {
-                            code = "PLAYER_ALREADY_HEALED",
-                        }
-                    end
+                    shouldLogAction = true;
+                    logData = {
+                        oldHealthPercent = health/maxHealth, -- percentage (0-100)
+                        newHealthPercent = 100,
+                        oldArmourPercent = armour/maxArmour, -- percentage (0-100)
+                        newArmourPercent = 100
+                    }
+                else
+                    successMessage = "Player already dead";
+                    successData = {
+                        code = "PLAYER_ALREADY_DEAD",
+                    }
                 end
-            elseif payload.action == "armour-player" then
-                local ped = GetPlayerPed(payload.playerId);
-                if ped ~= 0 and DoesEntityExist(ped) then
-                    local armour = GetPedArmour(ped);
-                    local maxArmour = GetPlayerMaxArmour(payload.playerId);
-                    if (armour < maxArmour) then
-                        SetPedArmour(ped, maxArmour);
+            elseif payload.action == "revive-player" and ped then
+                if (Player(payload.playerId).state.isDead) then
+                    TriggerClientEvent("esx_ambulancejob:revive", payload.playerId)
 
-                        successMessage = "Player given armour";
-                        successData = {
-                            code = "PLAYER_GIVEN_ARMOUR",
-                        }
+                    successMessage = "Player revived";
+                    successData = {
+                        code = "PLAYER_REVIVED",
+                    }
 
-                        shouldLogAction = true;
-                        logData = {
-                            oldArmourPercent = armour/maxArmour, -- percentage (0-100)
-                            newArmourPercent = 100
-                        }
-                    else
-                        successMessage = "Player already given armour";
-                        successData = {
-                            code = "PLAYER_ALREADY_GIVEN_ARMOUR",
-                        }
-                    end
+                    shouldLogAction = true;
+                    logData = {
+                        oldHealthPercent = health/maxHealth, -- percentage (0-100)
+                        newHealthPercent = 100,
+                        oldArmourPercent = armour/maxArmour, -- percentage (0-100)
+                        newArmourPercent = 100
+                    }
+                else
+                    successMessage = "Player already alive";
+                    successData = {
+                        code = "PLAYER_ALREADY_ALIVE",
+                    }
+                end
+            elseif payload.action == "heal-player" and ped then
+                if (health < maxHealth) then
+                    TriggerClientEvent("velora:heal-player", payload.playerId)
+
+                    successMessage = "Player healed";
+                    successData = {
+                        code = "PLAYER_HEALED",
+                    }
+
+                    shouldLogAction = true;
+                    logData = {
+                        oldHealthPercent = health/maxHealth, -- percentage (0-100)
+                        newHealthPercent = 100
+                    }
+                else
+                    successMessage = "Player already healed";
+                    successData = {
+                        code = "PLAYER_ALREADY_HEALED",
+                    }
+                end
+            elseif payload.action == "armour-player" and ped then
+                if (armour < maxArmour) then
+                    SetPedArmour(ped, maxArmour);
+
+                    successMessage = "Player given armour";
+                    successData = {
+                        code = "PLAYER_GIVEN_ARMOUR",
+                    }
+
+                    shouldLogAction = true;
+                    logData = {
+                        oldArmourPercent = armour/maxArmour, -- percentage (0-100)
+                        newArmourPercent = 100
+                    }
+                else
+                    successMessage = "Player already given armour";
+                    successData = {
+                        code = "PLAYER_ALREADY_GIVEN_ARMOUR",
+                    }
                 end
             elseif payload.action == "change-ban-data" then
                 if not payload.actionId then
