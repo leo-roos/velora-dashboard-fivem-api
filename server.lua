@@ -299,6 +299,11 @@ SetHttpHandler(function(request, response)
                         oldValue = oldAccount.money,
                         newValue = payload.value,
                     };
+
+                    successMessage = "Player money modified";
+                    successData = {
+                        code = "PLAYER_MONEY_MODIFIED",
+                    }
                 end
 
                 print("Account type:", payload.type)
@@ -314,6 +319,11 @@ SetHttpHandler(function(request, response)
                     newJobName = payload.job,
                     newJobGrade = payload.grade,
                 };
+
+                successMessage = "Player job modified";
+                successData = {
+                    code = "PLAYER_JOB_MODIFIED",
+                }
 
                 print("Job name:", payload.job)
                 print("Job grade:", payload.grade)
@@ -560,13 +570,14 @@ SetHttpHandler(function(request, response)
                 }))
                 return;
             end
+
+            sendData();
+
             response.send(json.encode({
                 ok = true,
                 message = successMessage,
                 data = successData,
             }))
-
-            sendData()
         end)
         return;
     end
