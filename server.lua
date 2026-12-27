@@ -196,7 +196,18 @@ SetHttpHandler(function(request, response)
         return;
     end
 
-    if request.method == "POST" and request.path == "/api/get-player" then
+    if request.method == "POST" and request.path == "/api/get-player-accounts" then
+        local rows = MySQL.query.await('SELECT * FROM `velora_dashboard_accounts`', {})
+
+        response.writeHead(200, {
+            ["Content-Type"] = "application/json; charset=utf-8"
+        })
+
+        response.send(json.encode({
+            ok = true,
+            data = rows,
+        }))
+    elseif request.method == "POST" and request.path == "/api/get-player" then
         request.setDataHandler(function(body)
             local success, payload = pcall(json.decode, body or "")
 
@@ -217,7 +228,13 @@ SetHttpHandler(function(request, response)
                 goto continue;
             end
 
-            row = MySQL.single.await('SELECT * FROM `velora_dashboard_player_identifiers` WHERE `type` = ? AND `identifier` = ? LIMIT 1', {
+            row = MySQL.single.await([[
+                SELECT player_account.*
+                    FROM `velora_dashboard_player_identifiers` as player_identifier
+                INNER JOIN velora_dashboard_accounts player_account 
+                    ON player_identifier.player_id = player_account.player_id
+                WHERE player_identifier.type = ? AND player_identifier.identifier = ? LIMIT 1
+            ]], {
                 "discord", "discord:"..payload.discord_id;
             })
 
@@ -227,7 +244,10 @@ SetHttpHandler(function(request, response)
             end
 
             successData = {
-                player_id = row.player_id
+                permissions = row.permissions,
+                player_id = row.player_id,
+                account_id = row.account_id,
+                name = row.name,
             }
 
             ::continue::
@@ -242,7 +262,6 @@ SetHttpHandler(function(request, response)
                 data = successData,
             }))
         end)
-        return;
     elseif request.method == "POST" and string.find(request.path, "/api/action") then
         request.setDataHandler(function(body)
             local success, payload = pcall(json.decode, body or "")
@@ -628,13 +647,12 @@ SetHttpHandler(function(request, response)
                 data = successData,
             }))
         end)
-        return;
+    else
+        response.writeHead(404, {
+            ["Content-Type"] = "text/plain; charset=utf-8"
+        })
+        response.send("Not found");
     end
-
-    response.writeHead(404, {
-        ["Content-Type"] = "text/plain; charset=utf-8"
-    })
-    response.send("Not found");
 end)
 
 local data = {};
