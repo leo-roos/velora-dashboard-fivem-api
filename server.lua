@@ -196,18 +196,7 @@ SetHttpHandler(function(request, response)
         return;
     end
 
-    if request.method == "POST" and request.path == "/api/get-player-accounts" then
-        local rows = MySQL.query.await('SELECT * FROM `velora_dashboard_accounts`', {})
-
-        response.writeHead(200, {
-            ["Content-Type"] = "application/json; charset=utf-8"
-        })
-
-        response.send(json.encode({
-            ok = true,
-            data = rows,
-        }))
-    elseif request.method == "POST" and request.path == "/api/get-player" then
+    if request.method == "POST" and request.path == "/api/get-player" then
         request.setDataHandler(function(body)
             local success, payload = pcall(json.decode, body or "")
 
@@ -596,6 +585,8 @@ SetHttpHandler(function(request, response)
                     goto continue;
                 end
                 print(json.encode(response))
+            elseif payload.action == "change-admin-account-data" then
+                
             else
                 print(json.encode(payload, {indent=true}))
             end
@@ -705,8 +696,9 @@ function sendData()
         jobs = {},
         logs = {},
         serverSlots = GetConvarInt('sv_maxclients', 10),
-        accounts = serverAccounts,
+        moneyAccounts = serverAccounts,
         items = {},
+        adminAccounts = {},
     }
 
     for k, v in pairs(ESX.GetExtendedPlayers()) do
@@ -829,8 +821,24 @@ function sendData()
         }
     end
 
+    local rows = MySQL.query.await([[
+        SELECT 
+            player_account.account_id,
+            player_account.player_id,
+            player_account.name as account_name,
+            player_account.permissions,
+            player.name as player_name
+        FROM `velora_dashboard_accounts` as player_account
+        INNER JOIN velora_dashboard_players player
+            ON player.player_id = player_account.player_id
+    ]], {})
+    for k,v in pairs(rows) do
+        v.permissions = json.decode(v.permissions);
+        table.insert(currentData.adminAccounts, v);
+    end
+
     table.sort(currentData.players, function(a, b) return (a.id or 0) < (b.id or 0) end)
-    table.sort(recentData, function(a, b) return (a.id or 0) < (b.id or 0) end)
+    table.sort(currentData.adminAccounts, function(a, b) return (a.account_id or 0) < (b.account_id or 0) end)
 
     for _, p in ipairs(currentData.players) do
         table.sort(p.inventory, function(a, b) return a < b end)
