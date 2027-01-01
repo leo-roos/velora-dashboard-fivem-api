@@ -128,6 +128,7 @@ function getBannedMessage(banData, staff)
     Ban expires: %s (expires in %s)]], staff.name, banData.ban_reason, ban_expires_date, timeLeftLabel);
 end
 
+local connectingPlayers = {};
 AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
     local player = source
     local license = GetPlayerIdentifierByType(player, "license")
@@ -169,13 +170,35 @@ AddEventHandler("playerConnecting", function(name, setKickReason, deferrals)
 
         if banMessage == "0" then
             deferrals.done();
+            connectingPlayers[tostring(player)] = {
+                name = name,
+                license = license,
+                playerId = playerId,
+            };
+            sendData();
             return;
         end
     
         deferrals.done(banMessage)
     else
         deferrals.done();
+        connectingPlayers[tostring(player)] = {
+            name = name,
+            license = license,
+            playerId = playerId,
+        };
+        sendData();
     end
+end)
+
+AddEventHandler("playerJoining", function(oldId)
+    connectingPlayers[tostring(oldId)] = nil;
+    sendData();
+end)
+
+AddEventHandler("playerDropped", function(reason)
+    connectingPlayers[tostring(source)] = nil;
+    sendData();
 end)
 
 SetHttpHandler(function(request, response)
@@ -761,6 +784,7 @@ for k,v in pairs(serverAccounts) do
     v.round = nil
 end
 
+
 function sendData()
     local currentData = {
         players = {},
@@ -772,14 +796,15 @@ function sendData()
         adminAccounts = {},
     }
 
-    for k, v in pairs(ESX.GetExtendedPlayers()) do
+    local playerDatas = {};
+    for k,v in pairs(connectingPlayers) do
+        local id = tonumber(k);
+
         local playerData = {
-            name = GetPlayerName(v.playerId),
-            id = v.playerId,
-            character = {
-                firstName = v.get("firstName"),
-                lastName = v.get("lastName"),
-            }
+            name = v.name,
+            id = id,
+            online = false,
+            connecting = true,
         }
 
         if not cachedPlayerData[v.license] then
@@ -789,6 +814,39 @@ function sendData()
         end
         playerData.identifiers = cachedPlayerData[v.license].identifiers;
         playerData.player_id = cachedPlayerData[v.license].player_id;
+
+        playerDatas[tostring(id)] = playerData;
+    end
+
+    for k,v in pairs(GetPlayers()) do
+        local playerData = {
+            name = GetPlayerName(v),
+            id = v,
+            online = false,
+            connecting = true,
+        }
+
+        local license = GetPlayerIdentifierByType(v, "license");
+        if not cachedPlayerData[license] then
+            local player = getPlayerByIdentifier(license);
+            player.identifiers = json.decode(player.identifiers);
+            cachedPlayerData[license] = player;
+        end
+        playerData.identifiers = cachedPlayerData[license].identifiers;
+        playerData.player_id = cachedPlayerData[license].player_id;
+
+        playerDatas[tostring(v)] = playerData;
+    end
+
+    for k,v in pairs(ESX.GetExtendedPlayers()) do
+        local playerData = playerDatas[tostring(v.playerId)] or {};
+        
+        playerData.online = true;
+        playerData.connecting = false;
+        playerData.character = {
+            firstName = v.get("firstName"),
+            lastName = v.get("lastName"),
+        }
 
         local ped = GetPlayerPed(v.playerId);
         local health = GetEntityHealth(ped);
@@ -815,8 +873,10 @@ function sendData()
         for k,account in pairs(accounts) do
             playerData.accounts[account.name] = account.money;
         end
+    end
 
-        table.insert(currentData.players, playerData)
+    for k,v in pairs(playerDatas) do
+        table.insert(currentData.players, v)
     end
 
     local recentData = {}
@@ -912,7 +972,9 @@ function sendData()
     table.sort(currentData.adminAccounts, function(a, b) return (a.account_id or 0) < (b.account_id or 0) end)
 
     for _, p in ipairs(currentData.players) do
-        table.sort(p.inventory, function(a, b) return a < b end)
+        if p.inventory then
+            table.sort(p.inventory, function(a, b) return a < b end)
+        end
     end
 
     table.sort(currentData.jobs, function(a, b) return (a.name or "") < (b.name or "") end)
