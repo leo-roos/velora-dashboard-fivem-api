@@ -196,18 +196,7 @@ SetHttpHandler(function(request, response)
         return;
     end
 
-    if request.method == "POST" and request.path == "/api/get-player-accounts" then
-        local rows = MySQL.query.await('SELECT * FROM `velora_dashboard_accounts`', {})
-
-        response.writeHead(200, {
-            ["Content-Type"] = "application/json; charset=utf-8"
-        })
-
-        response.send(json.encode({
-            ok = true,
-            data = rows,
-        }))
-    elseif request.method == "POST" and request.path == "/api/get-player" then
+    if request.method == "POST" and request.path == "/api/get-player" then
         request.setDataHandler(function(body)
             local success, payload = pcall(json.decode, body or "")
 
@@ -595,7 +584,80 @@ SetHttpHandler(function(request, response)
                     errorMessage = "INVALID_ACTION_ID"
                     goto continue;
                 end
-                print(json.encode(response))
+            elseif payload.action == "change-admin-account-data" then
+                if not payload.account_id or not payload.player_id then
+                    successful = false
+                    errorMessage = "INVALID_ACCOUNT_ID"
+                    goto continue;
+                end
+
+                local accountData;
+                for k,v in pairs(data.adminAccounts) do
+                    if v.account_id == payload.account_id and v.player_id == payload.player_id then
+                        accountData = v;
+                        break;
+                    end
+                end
+
+                local invalid = false;
+                if not accountData then
+                    invalid = "INVALID_ACCOUNT_ID"
+                end
+                
+                if payload.newName then
+                    if type(payload.newName) ~= "string" or #payload.newName == 0 or #payload.newName > 255 then
+                        invalid = "INVALID_ACCOUNT_NAME";
+                    end
+                end
+                if payload.newPermissions and accountData?.permissions then
+                    local diff = find_diff(payload.newPermissions, accountData.permissions)
+                    if not diff then
+                        invalid = "INVALID_ACCOUNT_PERMISSIONS";
+                    end
+                end
+                if not payload.newName and not payload.newPermissions then
+                    invalid = "INVALID_DATA"
+                end
+
+                if invalid then
+                    successful = false;
+                    errorMessage = invalid;
+                    goto continue;
+                end
+
+                local response = MySQL.rawExecute.await('UPDATE velora_dashboard_accounts SET name = ?, permissions = ? WHERE account_id = ?', {
+                    payload.newName or accountData.account_name, payload.newPermissions and json.encode(payload.newPermissions) or json.encode(accountData.permissions), accountData.account_id
+                })
+
+                if response?.changedRows == 1 then
+                    targetData = getPlayerByPlayerId(payload.player_id);
+                
+                    shouldLogAction = true;
+                    logData = {
+                        accountId = accountData.account_id
+                    }
+
+                    if payload.newName then
+                        logData.oldAccountName = accountData.account_name;
+                        logData.newAccountName = payload.newName;
+                    end
+
+                    if payload.newPermissions then
+                        logData.oldAccountPermissions = accountData.permissions;
+                        logData.newAccountPermissions = payload.newPermissions;
+                    end
+
+                    successMessage = "Successfully changed account data";
+                    successData = {
+                        code = "CHANGED_ACCOUNT_DATA",
+                    }
+
+                    refreshBans();
+                else
+                    successful = false
+                    errorMessage = "INVALID_ACCOUNT_ID"
+                    goto continue;
+                end
             else
                 print(json.encode(payload, {indent=true}))
             end
@@ -655,7 +717,7 @@ SetHttpHandler(function(request, response)
     end
 end)
 
-local data = {};
+data = {};
 local cachedData = nil;
 
 local content = LoadResourceFile(GetCurrentResourceName(), "cachedData.json")
@@ -705,8 +767,9 @@ function sendData()
         jobs = {},
         logs = {},
         serverSlots = GetConvarInt('sv_maxclients', 10),
-        accounts = serverAccounts,
+        moneyAccounts = serverAccounts,
         items = {},
+        adminAccounts = {},
     }
 
     for k, v in pairs(ESX.GetExtendedPlayers()) do
@@ -829,8 +892,24 @@ function sendData()
         }
     end
 
+    local rows = MySQL.query.await([[
+        SELECT 
+            player_account.account_id,
+            player_account.player_id,
+            player_account.name as account_name,
+            player_account.permissions,
+            player.name as player_name
+        FROM `velora_dashboard_accounts` as player_account
+        INNER JOIN velora_dashboard_players player
+            ON player.player_id = player_account.player_id
+    ]], {})
+    for k,v in pairs(rows) do
+        v.permissions = json.decode(v.permissions);
+        table.insert(currentData.adminAccounts, v);
+    end
+
     table.sort(currentData.players, function(a, b) return (a.id or 0) < (b.id or 0) end)
-    table.sort(recentData, function(a, b) return (a.id or 0) < (b.id or 0) end)
+    table.sort(currentData.adminAccounts, function(a, b) return (a.account_id or 0) < (b.account_id or 0) end)
 
     for _, p in ipairs(currentData.players) do
         table.sort(p.inventory, function(a, b) return a < b end)
